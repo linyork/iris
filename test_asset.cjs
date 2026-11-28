@@ -3604,6 +3604,15 @@ console.log('\nT63  AI 備援與時間預算');
   p = payloadFor('deepseek-ai/deepseek-v4-flash', true);
   check('deepseek：開思考時附 reasoning_effort',
     p.chat_template_kwargs.thinking === true && p.chat_template_kwargs.reasoning_effort === 'high');
+  // 2026-11-28：這三家都只壓強度。nemotron 送 enable_thinking=false 推理會歸零，但寫入意圖
+  // 掉到 0/6、照工具輸出格式編「已記錄」—— 所以要釘住它絕不收到 chat_template_kwargs。
+  ['mistralai/mistral-large-4-1t-a52b', 'stepfun-ai/step-5-preview', 'nvidia/nemotron-3.5-super-vl-120b-a12b'].forEach(m => {
+    [false, true].forEach(t => {
+      p = payloadFor(m, t);
+      check(m.split('/')[0] + '（thinking=' + t + '）：top-level reasoning_effort=low、無 chat_template_kwargs、tool_choice=auto',
+        p.reasoning_effort === 'low' && !('chat_template_kwargs' in p) && p.tool_choice === 'auto', JSON.stringify(p));
+    });
+  });
   p = payloadFor('z-ai/glm-5.3', false);
   check('glm：enable_thinking=false、clear_thinking=true',
     p.chat_template_kwargs.enable_thinking === false && p.chat_template_kwargs.clear_thinking === true);

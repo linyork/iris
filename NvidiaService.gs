@@ -9,7 +9,10 @@
  *   moonshotai/kimi*         → chat_template_kwargs.{thinking(bool)}（2026-09-24～10-08 的主模型，已退役：會不叫工具直接編「已記錄」）
  *   deepseek-ai/deepseek-v4* → chat_template_kwargs.{thinking(bool)[, reasoning_effort]}（已退役，保留分支備查——同家族日後可能再上架）
  *   z-ai/glm*                → chat_template_kwargs.{enable_thinking, clear_thinking}（實測只降低推理量，關不乾淨，見 Config.gs NVIDIA_MODELS 註解）
- *   openai/gpt-oss*          → **top-level** reasoning_effort（現役備援）
+ *   openai/gpt-oss*          → **top-level** reasoning_effort（2026-11-18 下架，分支保留）
+ *   mistralai/mistral-large-4* → **top-level** reasoning_effort=low（現役主模型，2026-11-28 起）
+ *   stepfun-ai/step*         → **top-level** reasoning_effort=low
+ *   nvidia/nemotron-3*       → **top-level** reasoning_effort=low，⚠️ 絕不送 enable_thinking=false
  *   minimaxai/*              → 無開關，恆為 reasoning 模式（該模型已退役，保留說明備查）
  *
  * ⚠️ DeepSeek V4 系列必須明確送出 chat_template_kwargs，否則 NIM 端會 hang（不是回錯，是不回）。
@@ -75,6 +78,17 @@ var NvidiaService = (() => {
                 //    finish_reason=length），正文一個字都沒有。預算也加不上去：8192 token
                 //    就花了 280 秒，NIM 300 秒放棄、GAS 360 秒砍執行。
                 //    備援的工作是「收得到」，不是「寫得好」。實測入口：DevTools 的 testFallbackReport。
+                payload.reasoning_effort = 'low';
+            } else if (modelName.indexOf('mistralai/mistral-large-4') === 0 ||
+                       modelName.indexOf('stepfun-ai/step') === 0 ||
+                       modelName.indexOf('nvidia/nemotron-3') === 0) {
+                // 這三家都是思考模型，關不乾淨或不能關，只能壓強度。2026-11-28 find-nim-model：
+                //   mistral-large-4：不送 3364 token 推理；low → 約 900，寫入意圖 6/6。
+                //   step-5：不送約 1900；low → 約 1000。
+                //   nemotron-3：chat_template_kwargs.enable_thinking=false 推理確實歸零，
+                //     但寫入意圖掉到 0/6（super-vl）、3/6（ultra），全部照工具輸出格式編
+                //     「已記錄第 13 列」—— 推理歸零的代價是不叫工具。所以這裡只壓強度。
+                // 跟 gpt-oss 一樣一律 low、不看 enableThinking：報告的預算燒光比淺一點更糟。
                 payload.reasoning_effort = 'low';
             }
 

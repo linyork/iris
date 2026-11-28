@@ -108,9 +108,9 @@ renaming or relocating them fails silently:
 5. `GoogleSheet.gs` — System tabs (chat / log) plus the formatting layer for asset queries, which read through `Snapshot`. Single spreadsheet instance cached per execution.
 
 ### AI Provider Switching
-Switch provider with the Script Property `AI_PROVIDER` (`GEMINI` / `NVIDIA`). ⚠️ **Unset means NVIDIA**, not Gemini — that is what was live on 2026-10-08 when the setting moved out of the old `env` tab, and defaulting to anything else would silently swap the model before the property was filled in (`T45`). Takes effect on the next execution, no redeploy. Model tiers (`LITE`/`FAST`/`SMART`) are defined in `Config.gs` for both providers. Current NVIDIA model: `google/gemma-4-31b-it` for all tiers (non-thinking, native function calling). It replaced `moonshotai/kimi-k3` on 2026-10-08 — see [模型不叫工具也是一種下架](#模型不叫工具也是一種下架). Before that, `deepseek-ai/deepseek-v4-flash-0731` **disappeared from `/v1/models` on 2026-09-24 — delisted, not overloaded** — see [下架的症狀是「講話變笨」](#下架的症狀是講話變笨).
+Switch provider with the Script Property `AI_PROVIDER` (`GEMINI` / `NVIDIA`). ⚠️ **Unset means NVIDIA**, not Gemini — that is what was live on 2026-10-08 when the setting moved out of the old `env` tab, and defaulting to anything else would silently swap the model before the property was filled in (`T45`). Takes effect on the next execution, no redeploy. Model tiers (`LITE`/`FAST`/`SMART`) are defined in `Config.gs` for both providers. Current NVIDIA model: `mistralai/mistral-large-4-1t-a52b` for all tiers (a thinking model, pinned to `reasoning_effort: low`), fallback `nvidia/nemotron-3.5-super-vl-120b-a12b`. They replaced `google/gemma-4-31b-it` and `openai/gpt-oss-20b` on 2026-11-28 — see [兩層一起下架](#兩層一起下架推理歸零不等於能用). Gemma had replaced `moonshotai/kimi-k3` on 2026-10-08 — see [模型不叫工具也是一種下架](#模型不叫工具也是一種下架). Before that, `deepseek-ai/deepseek-v4-flash-0731` **disappeared from `/v1/models` on 2026-09-24 — delisted, not overloaded** — see [下架的症狀是「講話變笨」](#下架的症狀是講話變笨).
 
-**Nothing reads `enableThinking` right now.** Gemma has no thinking step, and the fallback (`gpt-oss-20b`) is pinned to `reasoning_effort: low` regardless of tier (see below). The tiers keep the flag for the next primary that has a switch:
+**Nothing reads `enableThinking` right now.** Primary and fallback both get top-level `reasoning_effort: low` regardless of tier (see below). The tiers keep the flag for the next primary that has a switch:
 
 | Tier | Used by | `enableThinking` |
 |---|---|---|
@@ -118,7 +118,7 @@ Switch provider with the Script Property `AI_PROVIDER` (`GEMINI` / `NVIDIA`). �
 | `SMART` | daily/weekly/monthly reports — scheduled background | `true` |
 | `LITE` | (no caller yet) | `false` |
 
-`NvidiaService.gs` has no gemma branch on purpose — nothing to switch — and gemma requests omit `tool_choice` (an older exception that is exactly how it passed the tests). ⚠️ **The fallback inherits the tier's `maxOutputTokens`** (`AIServiceFactory` only swaps the model); `SMART`'s 8192 is headroom for the fallback's reasoning.
+Gemma requests omit `tool_choice` (an older exception that is exactly how it passed the tests); the branch stays for whoever brings a gemma back. ⚠️ **The fallback inherits the tier's `maxOutputTokens`** (`AIServiceFactory` only swaps the model); `SMART`'s 8192 is headroom for the fallback's reasoning.
 
 ⚠️ **The fallback used to run `SMART` at `reasoning_effort: high`, and that made it useless for reports.** On 2026-11-12 gemma returned 404 all day (an NIM outage, not a delisting — back on 11-13), and both times the fallback took the daily report it spent all 8192 tokens reasoning — about 280s, `finish_reason: length`, empty content — so the report failed twice. A bigger budget doesn't help: 8192 tokens already took 280s, against NIM's ~300s and GAS's 360s. So `NvidiaService` now sends `low` for every tier. The fallback's job is to get *something* delivered. **`testFallbackReport()` in `DevTools.gs`** runs today's real daily-report input through the fallback at `SMART` settings; run it after changing the fallback model or the `SMART` budget.
 
@@ -130,7 +130,7 @@ branches per family: kimi and deepseek use `chat_template_kwargs.thinking`, glm 
 `reasoning_effort` (nothing else works for it). Adding a model means adding a branch; miss it and
 thinking silently stays on, which mostly shows up as latency rather than an error.
 
-**Resilience.** Popular NIM models overload often (503 `ResourceExhausted`, 504, 529, and dropped connections) — this was true of deepseek-v4-flash-0731 and should be assumed of whatever runs as primary. Two layers cover this: `NvidiaService.callAPI` retries 3× with 2s→4s backoff, counting **both** bad status codes and thrown connection exceptions as retryable; if it still returns null, `AIServiceFactory` falls back once to `Config.NVIDIA_FALLBACK_MODEL` (`openai/gpt-oss-20b`, 21B MoE, native function calling, thinking dialled down to `low`).
+**Resilience.** Popular NIM models overload often (503 `ResourceExhausted`, 504, 529, and dropped connections) — this was true of deepseek-v4-flash-0731 and should be assumed of whatever runs as primary. Two layers cover this: `NvidiaService.callAPI` retries 3× with 2s→4s backoff, counting **both** bad status codes and thrown connection exceptions as retryable; if it still returns null, `AIServiceFactory` falls back once to `Config.NVIDIA_FALLBACK_MODEL` (`nvidia/nemotron-3.5-super-vl-120b-a12b`, a different vendor from the primary, thinking dialled down to `low`).
 
 ⚠️ **The fallback never announces its own death.** A delisted fallback is invisible until the
 primary also fails, and then both layers are gone at once. Verify it whenever you change the
@@ -816,6 +816,21 @@ answers.
 
 ⚠️ **備援 `gpt-oss-20b` 同一輪也沒過乾淨**：忠實轉述把總損益算成 63,000（正解 15,000），
 寫入意圖 4/6。它還接得住主模型失敗，但接手時的品質沒有保證 —— 替代品見 TODO.md。
+
+### 兩層一起下架：推理歸零不等於能用
+
+`gpt-oss-20b`（備援）11/18 EOL，沒有人發現 —— 主模型還活著，備援從沒被叫到。`gemma-4-31b-it`
+11/24 EOL 之後兩層一起回 410，11/25～11/28 每份早報、週報、每則對話都失敗。`_handleReportFailure`
+有推播通知，但要主人自己把「報告失敗」連到「模型下架」。**備援要定期確認，不能等主模型倒才知道。**
+
+找替代時踩到一個新坑：**nemotron-3 送 `chat_template_kwargs.enable_thinking=false`，推理確實歸零、
+忠實轉述也對，但寫入意圖從 6/6 掉到 0/6（super-vl）、3/6（ultra）** —— 全部照工具輸出格式編
+「已記錄第 13 列」，跟 kimi-k3 同一種死法。前四關是在「思考開著」測的，換成上線設定才露出來。
+所以 `NvidiaService` 對 nemotron／mistral-large-4／step 都只送 `reasoning_effort: low`，`T63` 釘住
+它們不會收到 `chat_template_kwargs`。**關卡五一定要用上線時真正會送的 payload 跑。**
+
+mistral-large-4 的思考關不掉（low 約 900 token，FAST 的 4096 裝得下），但每一輪寫入意圖都 6/6。
+customer-service 的主模型 `nemotron-3.5-lightning` 快很多，在 iris 卻是 0/6 —— 客服不記帳，標準不同。
 
 ### 下架的症狀是「講話變笨」
 

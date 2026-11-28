@@ -115,12 +115,13 @@ var openaiTools = AIAdapter.convertToolsToOpenAI(toolDef);
 
 | 模型家族 | 有效寫法 | 驗證 |
 |---|---|---|
-| `google/gemma*` | 非思考模型，什麼都不送；帶工具時也不送 `tool_choice` | 現役主模型（2026-10-08 起） |
+| `google/gemma*` | 非思考模型，什麼都不送；帶工具時也不送 `tool_choice` | 已退役（2026-11-24 下架） |
+| `mistralai/mistral-large-4*` | **top-level `reasoning_effort: 'low'`**（關不掉，只能壓） | 現役主模型（2026-11-28 起），reasoning 3364 → 約 900 token |
 | `moonshotai/kimi*` | `chat_template_kwargs: { thinking: false }` | 已退役（不叫工具直接編「已記錄」） |
 | `deepseek-ai/deepseek-v4*` | `chat_template_kwargs: { thinking: false }` | 已退役（下架），分支保留 |
 | `z-ai/glm*` | `chat_template_kwargs: { enable_thinking, clear_thinking }` | 只降低推理量，關不乾淨 |
-| `nvidia/*nemotron*` | **system 訊息內容放 `/no_think`** | reasoning 493 → 0 |
-| `openai/gpt-oss*` | **top-level `reasoning_effort: 'low'`** | reasoning 1036 → 68 |
+| `nvidia/*nemotron*` | 上一代：system 訊息放 `/no_think`（493 → 0）。**nemotron-3 一律 top-level `reasoning_effort: 'low'`** | 現役備援 3.5-super-vl。⚠️ `enable_thinking=false` 推理歸零但寫入意圖 0/6，見下 |
+| `openai/gpt-oss*` | **top-level `reasoning_effort: 'low'`** | reasoning 1036 → 68；2026-11-18 下架 |
 
 ⚠️ gpt-oss 只吃 **top-level**：放 `chat_template_kwargs` 裡無效，放 system 訊息
 （`Reasoning: low`）也無效，兩種都試過都是推理量不降反升。**一種寫法沒生效不代表模型
@@ -176,6 +177,11 @@ var openaiTools = AIAdapter.convertToolsToOpenAI(toolDef);
 判讀：✅ 叫對工具且參數對（外幣不能被換算成台幣）／⚠️ 叫錯工具／❌ 沒叫工具。
 **❌ 一票否決**，那就是 10/5 的死法。`testNimFinalRound()` 會再跑一次「無歷史」版本當對照，
 分得出問題在模型本身還是在歷史。2026-10-08：kimi-k3 有歷史 0/6、無歷史 2/6；gemma-4-31b-it 都是 6/6。
+
+⚠️ **關卡五要用上線時真正會送的 payload 跑，不能沿用關卡三「推理最少」的那種寫法。**
+2026-11-28：nemotron-3.5-super-vl 思考開著寫入 6/6，送 `enable_thinking=false` 後推理歸零、
+忠實轉述也對，寫入意圖卻變 0/6 —— 全部照工具輸出格式編「已記錄第 13 列」。改成
+`reasoning_effort: 'low'` 才回到 5/6。推理歸零跟能用是兩回事。
 
 ### 結果不必貼回來
 

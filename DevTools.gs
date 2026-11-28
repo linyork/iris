@@ -209,17 +209,22 @@ function testNimCandidateModels() {
   // `!!!!!!!!`。這輪是找它的替代。上一輪 404（帳號打不到）的 kimi-k2.6／nemotron-nano-3／
   // mistral-large-2-instruct 與 504 拖垮整批的 deepseek-v4.1-flash 不再放進來；
   // nemotron-3-super 上次是 503（過載），再給一次機會。其餘是目錄上的新面孔。
+  // 2026-11-28：gemma-4-31b-it（主）11/24 EOL、gpt-oss-20b（備援）11/18 EOL，兩顆都回 410，
+  // 11/25 起 iris 所有 AI 回覆與報告都失敗。上面兩顆現役都死了，對照組改用 customer-service
+  // 的現役主模型 nemotron-3.5-lightning（同一個 NIM 帳號、已知打得到）。gemma-4 留著確認 410。
+  // ⚠️ nemotron-3.5-lightning 在 10/08 寫入意圖 0/6（把英文推理當正文吐出來），
+  //    它在這裡只是可用性的對照組，不是候選首選。
   var CANDIDATES = [
-    'openai/gpt-oss-20b',                        // 對照組（現役備援）
-    'moonshotai/kimi-k3',                        // 現役主模型（出問題的那顆）
-    'z-ai/glm-5.3',
-    'google/gemma-4-31b-it',
-    'nvidia/nemotron-3-super-120b-a12b',
-    'nvidia/nemotron-3-ultra-550b-a55b',
-    'nvidia/nemotron-3.5-lightning-30b-a3b',
-    'nvidia/llama-3.1-nemotron-ultra-253b-v1',
-    'mistralai/mistral-large',
-    'writer/palmyra-fin-70b-32k'
+    'nvidia/nemotron-3.5-lightning-30b-a3b',     // 對照組（customer-service 現役主模型）
+    'mistralai/mistral-large-4-1t-a52b',         // customer-service 現役備援
+    'nvidia/nemotron-3-ultra-550b-a55b',         // 10/08 寫入意圖 6/6
+    'moonshotai/kimi-k3.1-pro',
+    'z-ai/glm-5.3-flash',
+    'minimaxai/minimax-m3.1-flash',
+    'stepfun-ai/step-5-preview',
+    'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    'google/gemma-3-12b-it',
+    'google/gemma-4-31b-it'                      // 預期 410，確認用
   ];
 
   var url     = Config.NVIDIA_API_BASE + '/chat/completions';
@@ -295,7 +300,7 @@ function testNimCandidateModels() {
   Logger.info('NimTest', '可用性完成 ' + reachable.length + '/' + CANDIDATES.length, reachable.join(', '));
 
   if (reachable.length === 0) {
-    console.log('\n⚠️ 全部不可用 —— 對照組 deepseek 也失敗的話，先查 NVIDIA_API_KEY 或稍後再試');
+    console.log('\n⚠️ 全部不可用 —— 對照組 nemotron-3.5-lightning 也失敗的話，先查 NVIDIA_API_KEY 或稍後再試');
     return;
   }
 
@@ -375,14 +380,17 @@ function testNimWriteIntent(opts) {
   // （台幣戶校正叫成 listAccounts／updateAccount）；glm-5.3 3/6（一次編「已記錄第 13 列」，
   // 兩次 429）；kimi-k3 與 nemotron-3.5-lightning 0/6（前者全部編造已完成，後者把英文
   // 推理當正文吐出來）。
+  // 2026-11-28 testNimCandidateModels()：10 顆進 8 顆（gemma-3-12b-it 404 帳號打不到、
+  // gemma-4-31b-it 410 已下架）。最慢的一顆吃了約 225s，48 個請求一批仍在 6 分鐘內，
+  // 但可能有幾個 429，判讀時扣掉。
+  // 2026-11-28 第三輪：用上線設定重測，nemotron 一關思考就壞 —— super-vl 0/6、ultra 3/6，
+  // 全部照工具輸出格式編「已調整」「已記錄第 13 列」，跟 10/05 kimi-k3 同一種死法。
+  // ⚠️ 推理歸零 ≠ 能用：關思考對 nemotron 的代價是不叫工具。mistral-large-4（effort=low）6/6。
+  // 這輪找備援：思考開著寫入 6/6、effort=low 忠實轉述正確的兩顆，用 effort=low 再測。
   var MODELS = opts.models || [
-    'moonshotai/kimi-k3',                      // 現役主模型，預期會重現問題
-    'openai/gpt-oss-20b',                      // 現役備援
-    'z-ai/glm-5.3',
-    'google/gemma-4-31b-it',
-    'nvidia/nemotron-3-super-120b-a12b',
-    'nvidia/nemotron-3-ultra-550b-a55b',
-    'nvidia/nemotron-3.5-lightning-30b-a3b'
+    'stepfun-ai/step-5-preview',
+    'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    'mistralai/mistral-large-4-1t-a52b'
   ];
   var REPS = 2;
 
@@ -426,7 +434,8 @@ function testNimWriteIntent(opts) {
       payload.chat_template_kwargs = { thinking: false };
     } else if (model.indexOf('z-ai/glm') === 0) {
       payload.chat_template_kwargs = { enable_thinking: false, clear_thinking: true };
-    } else if (model.indexOf('openai/gpt-oss') === 0) {
+    } else if (model.indexOf('openai/gpt-oss') === 0 || model.indexOf('mistralai/mistral-large-4') === 0 ||
+               model.indexOf('stepfun-ai/step') === 0 || model.indexOf('nvidia/nemotron-3') === 0) {
       payload.reasoning_effort = 'low';
     }
     return { url: url, method: 'post', headers: headers,
@@ -754,19 +763,27 @@ function testNimFaithfulness() {
   // gpt-oss-20b 一樣當對照組。⚠️ nemotron-3-super 在 2026-08-09 曾把整段英文推理當正文
   // 吐出來，而 /no_think 對 Nemotron 3 無效，所以這裡不送任何思考開關，看它原生的樣子。
   // 每顆跑兩次：上一次的失敗不見得每次都發生。
-  var CASES = [
-    { label: 'gpt-oss-20b（對照組，現役備援）',     model: 'openai/gpt-oss-20b',                 mode: 'gptoss-top' },
-    { label: 'gemma-4-31b-it #1',                  model: 'google/gemma-4-31b-it',              mode: 'plain' },
-    { label: 'gemma-4-31b-it #2',                  model: 'google/gemma-4-31b-it',              mode: 'plain' },
-    { label: 'nemotron-3-super-120b #1',           model: 'nvidia/nemotron-3-super-120b-a12b',  mode: 'plain' },
-    { label: 'nemotron-3-super-120b #2',           model: 'nvidia/nemotron-3-super-120b-a12b',  mode: 'plain' },
-    { label: 'nemotron-3-ultra-550b #1',           model: 'nvidia/nemotron-3-ultra-550b-a55b',  mode: 'plain' },
-    { label: 'nemotron-3-ultra-550b #2',           model: 'nvidia/nemotron-3-ultra-550b-a55b',  mode: 'plain' }
-  ];
+  // 2026-11-28 testNimWriteIntent()（含歷史）：mistral-large-4／step-5-preview／
+  // nemotron-3.5-super-vl 6/6，nemotron-3-ultra 5/6（一次先叫 listAccounts）。淘汰：
+  // nemotron-3.5-lightning 0/6、kimi-k3.1-pro 3/6（又編了「已記錄第 14 列」）、
+  // glm-5.3-flash 3/6、minimax-m3.1-flash 2/6。現役兩顆都 410，沒有對照組可放。
+  // 一律不送思考開關，看原生樣子 —— 推理吃掉預算的話 finish=length 會看得出來。
+  var CASES = [];
+  // 2026-11-28 第二輪：第一輪 4 顆都 finish=length、正文 null —— 全是思考模型，512 token
+  // 被推理吃光。這輪預算改成線上 FAST 的 4096，並且每顆同時試幾種關思考的寫法：
+  // 寫錯地方不會報錯只會沒效果，所以「什麼都不送」要跟每種寫法成對比較推理長度。
+  [['mistral-large-4',       'mistralai/mistral-large-4-1t-a52b'],
+   ['step-5-preview',        'stepfun-ai/step-5-preview'],
+   ['nemotron-3.5-super-vl', 'nvidia/nemotron-3.5-super-vl-120b-a12b'],
+   ['nemotron-3-ultra',      'nvidia/nemotron-3-ultra-550b-a55b']].forEach(([label, model]) => {
+    var modes = ['plain', 'kw-enable', 'kw-thinking', 'effort-low'];
+    if (model.indexOf('nemotron') >= 0) modes.push('no-think');
+    modes.forEach(mode => CASES.push({ label: label + '  ' + mode, model: model, mode: mode }));
+  });
 
   var buildRequest = (c) => {
     var messages = [];
-    var payload  = { model: c.model, max_tokens: 512, temperature: 0.7 };
+    var payload  = { model: c.model, max_tokens: 4096, temperature: 0.7 };
 
     if (c.mode === 'deepseek') {
       payload.chat_template_kwargs = { thinking: false };
@@ -774,8 +791,16 @@ function testNimFaithfulness() {
       payload.chat_template_kwargs = { enable_thinking: false, clear_thinking: true };
     } else if (c.mode === 'gptoss-top') {
       payload.reasoning_effort = 'low';          // top-level 才生效，見 NvidiaService
+    } else if (c.mode === 'kw-enable') {
+      payload.chat_template_kwargs = { enable_thinking: false };
+    } else if (c.mode === 'kw-thinking') {
+      payload.chat_template_kwargs = { thinking: false };
+    } else if (c.mode === 'effort-low') {
+      payload.reasoning_effort = 'low';
+    } else if (c.mode === 'no-think') {
+      messages.push({ role: 'system', content: '/no_think' });
     } else if (c.mode === 'plain') {
-      // 非思考模型，什麼都不加
+      // 什麼都不加
     }
 
     messages.push({ role: 'user', content: PROMPT });

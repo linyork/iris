@@ -78,23 +78,32 @@ var Config = (() => {
     // ─── NVIDIA ───────────────────────────────────────────────
     get NVIDIA_API_KEY() { return scriptProperties.getProperty(ENV_KEYS.NVIDIA_KEY); },
     NVIDIA_API_BASE:     'https://integrate.api.nvidia.com/v1',
-    NVIDIA_DEFAULT_MODEL: 'google/gemma-4-31b-it',
+    NVIDIA_DEFAULT_MODEL: 'mistralai/mistral-large-4-1t-a52b',
 
     // 可用性保底（N-1）：主模型失敗（404/410 下架、503/504/529 過載、重試耗盡回 null）時，
     // AIServiceFactory 會改用這顆重試一次。
     //
-    // gpt-oss-20b：21B MoE、原生 Function Calling、思考可關，單輪約 3 秒。
-    // ⚠️ 它的關思考只吃 top-level `reasoning_effort`，與 deepseek / glm 都不同，
-    //    NvidiaService 有專屬分支，換掉這顆要一併處理那裡。
-    // ⚠️ 備援不會自己報平安：換主模型時、或發現排程報告失敗時，
-    //    要順手確認備援還在目錄上（用 find-nim-model skill）。
-    // ⚠️ 2026-10-08 實測它並不可靠：忠實轉述把總損益算成 63,000（正解 15,000），
-    //    寫入意圖 4/6（台幣戶校正叫成 listAccounts／updateAccount）。還在目錄上、
-    //    還接得住，但只是「比沒有好」——替代品待找（見 TODO.md）。
+    // nemotron-3.5-super-vl（2026-11-28 起）：與主模型不同家，寫入意圖 5/6（一次先叫
+    // listAccounts，沒有編造），reasoning_effort=low 時忠實轉述算對（約 2000 token）。
+    // ⚠️ 不要給它送 enable_thinking=false：推理會歸零，但寫入意圖掉到 0/6，照工具輸出格式
+    //    編「已記錄第 13 列」。NvidiaService 只對它壓 reasoning_effort。
+    // ⚠️ 備援不會自己報平安：上一顆 gpt-oss-20b 11/18 就下架了，直到 11/24 主模型也下架、
+    //    兩層一起倒才被發現。換主模型時、或發現排程報告失敗時，要順手確認備援還在目錄上
+    //    （用 find-nim-model skill）。
     AI_FALLBACK_ENABLED:   true,
-    NVIDIA_FALLBACK_MODEL: 'openai/gpt-oss-20b',
+    NVIDIA_FALLBACK_MODEL: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
 
-    // 全檔次使用 Gemma 4 31B（google/gemma-4-31b-it，非思考模型、原生 Function Calling、含繁中）。
+    // 全檔次使用 Mistral Large 4（mistralai/mistral-large-4-1t-a52b，思考模型、原生 Function
+    // Calling、含繁中）。NvidiaService 一律送 top-level reasoning_effort=low。
+    //
+    // 2026-11-28 換掉 gemma-4-31b-it：它 11/24 EOL（410），備援 gpt-oss-20b 早在 11/18 EOL，
+    // 11/25～11/28 每份早報、週報與每則對話都失敗。find-nim-model 這輪 10 顆打得到 8 顆，
+    // 寫入意圖（含歷史）照上線設定重測後只有 mistral-large-4 每一輪都 6/6、日幣不換算。
+    // 它的思考關不掉：不送 3364 token 推理、low 降到約 900，FAST 的 4096 裝得下。
+    // 忠實轉述數字全對，但偏向照抄數字、不太自己算損益 —— 這正是 Facts 先算好的用意。
+    // customer-service 拿它當備援（主模型 nemotron-3.5-lightning 在 iris 寫入意圖 0/6）。
+    //
+    // ── 以下是 gemma-4-31b-it 上任時（2026-10-08）的紀錄 ──
     //
     // 2026-10-08 換掉 kimi-k3：10/5 它對四次「把某帳戶調成 X」都沒叫工具，照
     // setCashBalance 的輸出格式編出「已校正（第 98 列）…」，另有兩次只吐 `!!!!!!!!`。
@@ -132,15 +141,15 @@ var Config = (() => {
     //   FAST  → ChatBot ReAct 迴圈，使用者在等
     //   SMART → 早報／週報／月報，背景排程
     //   LITE  → 目前無呼叫端
-    // enableThinking 目前沒有模型在讀：gemma 不吃這個旗標，備援 gpt-oss 從 2026-11-17
-    // 起一律 reasoning_effort=low（見 NvidiaService —— high 在 11/12 把報告的預算整個
-    // 燒光）。欄位留著，給下一個有思考開關的主模型用。
+    // enableThinking 目前沒有模型在讀：主模型與備援都一律 reasoning_effort=low（見
+    // NvidiaService —— gpt-oss 的 high 在 11/12 把報告的預算整個燒光）。欄位留著，
+    // 給下一個有乾淨思考開關的主模型用。
     // ⚠️ 備援沿用同一個 tier 的 maxOutputTokens（AIServiceFactory 只換 model）。
     //    low 的推理仍會吃一點預算，SMART 的 8192 留著當餘裕。
     NVIDIA_MODELS: {
-      LITE:  { model: 'google/gemma-4-31b-it', maxOutputTokens: 2048, enableThinking: false },
-      FAST:  { model: 'google/gemma-4-31b-it', maxOutputTokens: 4096, enableThinking: false },
-      SMART: { model: 'google/gemma-4-31b-it', maxOutputTokens: 8192, enableThinking: true  }
+      LITE:  { model: 'mistralai/mistral-large-4-1t-a52b', maxOutputTokens: 2048, enableThinking: false },
+      FAST:  { model: 'mistralai/mistral-large-4-1t-a52b', maxOutputTokens: 4096, enableThinking: false },
+      SMART: { model: 'mistralai/mistral-large-4-1t-a52b', maxOutputTokens: 8192, enableThinking: true  }
     },
 
     // ─── 對話管理 ─────────────────────────────────────────────
