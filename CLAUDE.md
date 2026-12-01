@@ -560,7 +560,8 @@ So `voidTrade` finds the other leg itself (`_findTransferPair`: same date, oppos
 金額, different account, not void) and voids both. **Exactly one candidate or nothing is written**
 — zero or several and it refuses, listing the candidates. `pairRow` is the escape hatch for what
 auto-matching can't see (a cross-currency transfer has two different amounts); with it, only
-"opposite action, not void, not the same row" is checked. Both legs are validated before either
+"opposite action, not void, not the same row, different account" is checked. 交易 has no 幣別
+column (the amount is in the account's currency), so auto-matching does not compare currency. Both legs are validated before either
 is written. `T23` covers unique / none / ambiguous / `pairRow`.
 
 Known gap: a transfer recorded with only one leg (the other never entered) can't be voided at

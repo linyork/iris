@@ -586,7 +586,7 @@ var AssetTools = (() => {
    * 「同一天、相反動作、同金額、不同帳戶、還沒作廢」。剛好一筆才算數 —— 零筆或好幾筆都
    * 不猜，列出來請主人用 `pairRow` 指定。跨幣別的轉帳兩邊金額不同，也要走 `pairRow`。
    *
-   * ⚠️ 指定 `pairRow` 時只驗「是另一種轉帳動作、還沒作廢、不是同一列」，日期與金額不強求
+   * ⚠️ 指定 `pairRow` 時只驗「是另一種轉帳動作、還沒作廢、不是同一列、不同帳戶」，日期與金額不強求
    *    —— 會指定就是自動配對對不上的情況，再用同一套條件擋就沒有出口了。
    */
   function _findTransferPair(ss, tz, row, rec, pairRow) {
@@ -607,6 +607,10 @@ var AssetTools = (() => {
       if (_str(hit['動作']) !== opposite) {
         return { error: head + '第 ' + pr + ' 列是「' + _str(hit['動作']) + '」，不是' + opposite +
           '：' + _tradeLine(hit, tz) + tail };
+      }
+      if (_str(hit['帳戶']) === _str(rec['帳戶'])) {
+        return { error: head + '第 ' + pr + ' 列跟它是同一個帳戶（' + _str(rec['帳戶']) +
+          '），同一個帳戶轉給自己不是一組轉帳：' + _tradeLine(hit, tz) + tail };
       }
       return { pair: hit };
     }

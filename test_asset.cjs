@@ -1506,6 +1506,30 @@ console.log('\nT23  作廢記錯的交易');
   check('前一組作廢後，剩下的那筆又變成唯一配對',
     statusOf(c1) === AssetSchema.VOID && statusOf(amb2) === AssetSchema.VOID, '');
 
+  // ⑤ 從轉出發起：同帳戶、不同日期的同金額轉入都不算候選，剩下唯一一筆
+  const fOut     = rec('轉出', 4324, ACC);
+  const sameAcc  = rec('轉入', 4324, ACC);                  // 同帳戶 → 排除
+  const otherDay = rec('轉入', 4324, ACC2, '2026-09-16');  // 不同天 → 排除
+  const fIn      = rec('轉入', 4324, ACC2);
+  check('pairRow 等於自己就擋下',
+    /同一列/.test(AssetTools.voidTrade({ row: fOut, pairRow: fOut, reason: 'x' })) && statusOf(fOut) === '', '');
+  check('pairRow 指到不存在的列就擋下',
+    /找不到第 99999 列/.test(AssetTools.voidTrade({ row: fOut, pairRow: 99999, reason: 'x' })) && statusOf(fOut) === '', '');
+  check('pairRow 指到同一個帳戶的列就擋下',
+    /同一個帳戶/.test(AssetTools.voidTrade({ row: fOut, pairRow: sameAcc, reason: 'x' })) &&
+    statusOf(fOut) === '' && statusOf(sameAcc) === '', '');
+  const vFrom = AssetTools.voidTrade({ row: fOut, reason: '從轉出發起' });
+  check('從轉出發起時配到唯一的轉入，同帳戶與不同天的候選被排除',
+    statusOf(fOut) === AssetSchema.VOID && statusOf(fIn) === AssetSchema.VOID &&
+    statusOf(sameAcc) === '' && statusOf(otherDay) === '', vFrom);
+  check('回覆列出兩個帳戶的餘額',
+    vFrom.indexOf('▸ ' + ACC + ' 餘額') >= 0 && vFrom.indexOf('▸ ' + ACC2 + ' 餘額') >= 0, vFrom);
+  // 收尾：被排除的兩筆各自補一腿後一起作廢
+  AssetTools.voidTrade({ row: rec('轉出', 4324, ACC2), reason: 'x' });
+  AssetTools.voidTrade({ row: rec('轉出', 4324, ACC, '2026-09-16'), reason: 'x' });
+  check('被排除的候選補上另一腿後也能一起作廢',
+    statusOf(sameAcc) === AssetSchema.VOID && statusOf(otherDay) === AssetSchema.VOID, '');
+
   // ── 與匯入去重的關係：作廢是刻意的，重送同一份檔案不該讓它復活 ──
   const H2 = HOLD[2];
   const STM2 = '股名,日期,成交股數,淨收付,成交單價,成交價金,手續費,交易稅,稅款,委託書號,幣別,備註\n' +
