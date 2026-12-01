@@ -1453,11 +1453,58 @@ console.log('\nT23  作廢記錯的交易');
   check('listTrades 認得動作的口語說法',
     /賣出/.test(AssetTools.listTrades({ symbol: code, action: '賣掉', limit: 5, includeVoid: true })), '');
 
-  // ── 轉帳只作廢一腿：沒有欄位把兩腿綁在一起，也不碰持倉，所以沒有人會發現 ──
-  const legOut = rowNumOf(AssetTools.recordTrade({ action: '轉出', amount: 5000, account: ACC }));
-  const vLeg = AssetTools.voidTrade({ row: legOut, reason: '轉錯帳戶' });
-  check('作廢轉帳的一腿時會警告另一腿還在',
-    /轉帳是兩列/.test(vLeg) && /5,000/.test(vLeg), vLeg.split('\n')[2]);
+  // ── 轉帳兩腿一起作廢：沒有欄位把兩腿綁在一起，也不碰持倉，只作廢一腿沒有人會發現 ──
+  const ACC2 = AssetSchema.readObjects(target.getSheetByName('帳戶'))
+    .map(x => String(x['帳戶'])).find(n => n && n !== ACC);
+  const statusOf = (r) => String(rowOf(r)['狀態'] || '');
+  const XD = '2026-09-15';
+  const rec = (action, amount, account, date) =>
+    rowNumOf(AssetTools.recordTrade({ action, amount, account, date: date || XD }));
+
+  // ① 唯一配對：作廢哪一腿都會帶走另一腿，兩邊餘額回到原點
+  const tb1 = balanceOf(ACC), tb2 = balanceOf(ACC2);
+  const tOut = rec('轉出', 4321, ACC), tIn = rec('轉入', 4321, ACC2);
+  const vPair = AssetTools.voidTrade({ row: tIn, reason: '轉錯帳戶' });
+  check('作廢轉入會連轉出一起作廢',
+    statusOf(tIn) === AssetSchema.VOID && statusOf(tOut) === AssetSchema.VOID, vPair.split('\n')[1]);
+  check('回覆講出兩列都作廢了',
+    new RegExp('已作廢第 ' + tIn + ' 列').test(vPair) && new RegExp('已作廢第 ' + tOut + ' 列').test(vPair), vPair);
+  check('兩邊餘額都回到原點',
+    near(balanceOf(ACC), tb1, 0.01) && near(balanceOf(ACC2), tb2, 0.01), [balanceOf(ACC), balanceOf(ACC2)]);
+  check('另一腿的備註寫明是隨哪一列作廢的',
+    new RegExp('隨第 ' + tIn + ' 列一起作廢').test(String(rowOf(tOut)['備註'])), rowOf(tOut)['備註']);
+
+  // ② 找不到另一腿：整筆擋下，一列都不動
+  const lone = rec('轉出', 4322, ACC);
+  const vLone = AssetTools.voidTrade({ row: lone, reason: 'x' });
+  check('找不到另一腿就擋下，不只作廢一半',
+    /找不到配對/.test(vLone) && /什麼都沒有作廢/.test(vLone) && statusOf(lone) === '', vLone);
+
+  // ③ 金額對不上（跨幣別）時用 pairRow 指定
+  const odd = rec('轉入', 4300, ACC2);
+  const vOdd = AssetTools.voidTrade({ row: lone, pairRow: odd, reason: '跨幣別' });
+  check('pairRow 指定另一腿後兩列一起作廢',
+    statusOf(lone) === AssetSchema.VOID && statusOf(odd) === AssetSchema.VOID, vOdd.split('\n')[0]);
+
+  // ④ 有好幾筆候選：不猜，列出來；pairRow 選其中一筆，另一筆不受影響
+  const amb = rec('轉出', 4323, ACC);
+  const c1 = rec('轉入', 4323, ACC2), c2 = rec('轉入', 4323, ACC2);
+  const vAmb = AssetTools.voidTrade({ row: amb, reason: 'x' });
+  check('同日同金額有兩筆另一腿時擋下並列出列號',
+    /有 2 筆/.test(vAmb) && new RegExp('第 ' + c1 + ' 列').test(vAmb) &&
+    new RegExp('第 ' + c2 + ' 列').test(vAmb) && statusOf(amb) === '', vAmb);
+  check('pairRow 不是相反的轉帳動作就擋下',
+    /不是轉入/.test(AssetTools.voidTrade({ row: amb, pairRow: epochRow, reason: 'x' })) && statusOf(amb) === '', '');
+  check('pairRow 指到已作廢的列就擋下',
+    /已經作廢/.test(AssetTools.voidTrade({ row: amb, pairRow: tIn, reason: 'x' })) && statusOf(amb) === '', '');
+  AssetTools.voidTrade({ row: amb, pairRow: c2, reason: 'x' });
+  check('pairRow 選定的那筆作廢，另一筆候選原封不動',
+    statusOf(amb) === AssetSchema.VOID && statusOf(c2) === AssetSchema.VOID && statusOf(c1) === '', [statusOf(c1), statusOf(c2)]);
+  // 收尾：剩下那筆轉入找一個轉出配對後一起作廢，不留給後面的測試
+  const amb2 = rec('轉出', 4323, ACC);
+  AssetTools.voidTrade({ row: c1, reason: 'x' });
+  check('前一組作廢後，剩下的那筆又變成唯一配對',
+    statusOf(c1) === AssetSchema.VOID && statusOf(amb2) === AssetSchema.VOID, '');
 
   // ── 與匯入去重的關係：作廢是刻意的，重送同一份檔案不該讓它復活 ──
   const H2 = HOLD[2];

@@ -580,6 +580,59 @@ var AssetTools = (() => {
   };
 
   /**
+   * 找轉帳的另一腿。回傳 `{pair}`（readTrades 的物件，帶 `__row`）或 `{error}`（給 LLM 的文字）。
+   *
+   * 兩腿之間沒有欄位相連（刻意的，見 AssetSchema.TRADE_FORMULAS），所以自動配對靠的是
+   * 「同一天、相反動作、同金額、不同帳戶、還沒作廢」。剛好一筆才算數 —— 零筆或好幾筆都
+   * 不猜，列出來請主人用 `pairRow` 指定。跨幣別的轉帳兩邊金額不同，也要走 `pairRow`。
+   *
+   * ⚠️ 指定 `pairRow` 時只驗「是另一種轉帳動作、還沒作廢、不是同一列」，日期與金額不強求
+   *    —— 會指定就是自動配對對不上的情況，再用同一套條件擋就沒有出口了。
+   */
+  function _findTransferPair(ss, tz, row, rec, pairRow) {
+    var action   = _str(rec['動作']);
+    var opposite = action === '轉出' ? '轉入' : '轉出';
+    var head = '第 ' + row + ' 列是' + action + '，轉帳是兩列（轉出＋轉入），要兩腿一起作廢 —— ';
+    var tail = '\n這次什麼都沒有作廢。';
+
+    if (pairRow !== undefined && pairRow !== null && _str(pairRow) !== '') {
+      var pr = Math.round(_num(pairRow));
+      if (pr === row) return { error: head + 'pairRow 不能跟要作廢的是同一列。' + tail };
+      var all = AssetSchema.readTrades(ss, { includeVoid: true });
+      var hit = all.filter(x => x.__row === pr)[0];
+      if (!hit) return { error: head + '找不到第 ' + pr + ' 列，請用 listTrades 確認列號。' + tail };
+      if (AssetSchema.isVoid(hit)) {
+        return { error: head + '第 ' + pr + ' 列已經作廢了：' + _tradeLine(hit, tz) + tail };
+      }
+      if (_str(hit['動作']) !== opposite) {
+        return { error: head + '第 ' + pr + ' 列是「' + _str(hit['動作']) + '」，不是' + opposite +
+          '：' + _tradeLine(hit, tz) + tail };
+      }
+      return { pair: hit };
+    }
+
+    var date    = _normalizeDate(rec['日期'], tz);
+    var amount  = _num(rec['金額']);
+    var account = _str(rec['帳戶']);
+    var cands = AssetSchema.readTrades(ss).filter(x =>
+      x.__row !== row &&
+      _str(x['動作']) === opposite &&
+      _str(x['日期']) && _normalizeDate(x['日期'], tz) === date &&
+      Math.abs(_num(x['金額']) - amount) < 0.005 &&
+      _str(x['帳戶']) !== account);
+
+    if (cands.length === 1) return { pair: cands[0] };
+    if (cands.length === 0) {
+      return { error: head + '但找不到配對的' + opposite + '（同一天 ' + date + '、金額 ' + _amt(amount) +
+        '、另一個帳戶）。\n請用 listTrades 找出另一腿，再帶 pairRow 指定它的列號一起作廢' +
+        '（跨幣別的轉帳兩邊金額不同，就會走到這裡）。' + tail };
+    }
+    return { error: head + '但同一天同金額的' + opposite + '有 ' + cands.length + ' 筆，我不猜是哪一筆：\n' +
+      cands.map(x => '第 ' + x.__row + ' 列：' + _tradeLine(x, tz)).join('\n') +
+      '\n請帶 pairRow 指定其中一列。' + tail };
+  }
+
+  /**
    * 作廢一筆記錯的交易。
    *
    * 帳本是 append-only，但 append-only 需要的是**撤銷的方法**，不是「不准動」。
@@ -593,9 +646,12 @@ var AssetTools = (() => {
    * ⚠️ 「期初」不給作廢。那是遷移建倉的起點，拿掉它之後所有後續賣出都會變成
    *    「當下無持股」而整批被跳過，持倉直接歸零。
    *
+   * ⚠️ 轉出／轉入兩腿一起作廢。另一腿由 `_findTransferPair` 找；找不到或不唯一就整筆擋下。
+   *
    * @param {object} a
    * @param {number} a.row      「交易」表上的列號（listTrades 每一筆前面的「第 N 列」）
    * @param {string} [a.reason] 作廢原因，會寫進備註
+   * @param {number} [a.pairRow] 轉帳另一腿的列號。自動配對找不到或有好幾筆時才需要給
    * @returns {string} 給 LLM 轉述用的結果文字
    */
   t.voidTrade = (a) => {
@@ -647,36 +703,47 @@ var AssetTools = (() => {
       var reason  = _str(a.reason) || '未說明';
       var stamp   = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm:ss');
 
-      // 原本的備註留著（券商匯入的內容鍵就在裡面，去重靠它認人），作廢資訊接在後面。
-      // 分隔用全形「｜」加空白：`imp:` / `stm:` 那兩個鍵的比對是 [^\s|]+，
-      // 遇到空白就停，不會把作廢字串一起吃進鍵裡。
-      var note = _str(rec['備註']);
-      sheet.getRange(row, map['狀態'] + 1).setValue(AssetSchema.VOID);
-      if (map['備註'] !== undefined && map['備註'] >= 0) {
-        sheet.getRange(row, map['備註'] + 1)
-          .setValue((note ? note + ' ｜ ' : '') + '作廢於 ' + stamp + '：' + reason);
+      // ⚠️ 轉帳是兩列，而且**沒有欄位把兩腿綁在一起**（見 AssetSchema.TRADE_FORMULAS
+      //    的註解：不設「對方帳戶」欄，是為了讓每個帳戶的餘額只是一次 SUMIF）。
+      //    只作廢一腿，錢就憑空多出或少掉，而且**不像賣出那樣會被 Position.replay
+      //    警告** —— 轉帳根本不碰持倉，沒有人會發現。所以兩腿一起作廢，
+      //    找不到唯一的另一腿就整筆擋下，一列都不寫。
+      var pair = null;
+      if (action === '轉出' || action === '轉入') {
+        var found = _findTransferPair(ss, tz, row, rec, a.pairRow);
+        if (found.error) return found.error;
+        pair = found.pair;
       }
-      // ⚠️ 一定要重寫這一列的公式：現金流的守門條件寫在公式裡，而這一列可能還
-      //    帶著加「狀態」欄之前的舊版公式 —— 不重寫就會變成「列跳過了、錢還在」。
-      AssetSchema.writeRowFormulas(sheet, row, map);
-      Utils.noteLedgerWrite('交易 第 ' + row + ' 列 作廢');
+
+      // 先驗完再寫：兩腿都通過檢查才動表，不會停在只寫了一列的狀態。
+      var targets = [{ row: row, rec: rec }];
+      if (pair) targets.push({ row: pair.__row, rec: pair });
+      targets.forEach(tg => {
+        // 原本的備註留著（券商匯入的內容鍵就在裡面，去重靠它認人），作廢資訊接在後面。
+        // 分隔用全形「｜」加空白：`imp:` / `stm:` 那兩個鍵的比對是 [^\s|]+，
+        // 遇到空白就停，不會把作廢字串一起吃進鍵裡。
+        var note = _str(tg.rec['備註']);
+        sheet.getRange(tg.row, map['狀態'] + 1).setValue(AssetSchema.VOID);
+        if (map['備註'] !== undefined && map['備註'] >= 0) {
+          sheet.getRange(tg.row, map['備註'] + 1)
+            .setValue((note ? note + ' ｜ ' : '') + '作廢於 ' + stamp + '：' + reason +
+              (tg.row !== row ? '（隨第 ' + row + ' 列一起作廢）' : ''));
+        }
+        // ⚠️ 一定要重寫這一列的公式：現金流的守門條件寫在公式裡，而這一列可能還
+        //    帶著加「狀態」欄之前的舊版公式 —— 不重寫就會變成「列跳過了、錢還在」。
+        AssetSchema.writeRowFormulas(sheet, tg.row, map);
+        Utils.noteLedgerWrite('交易 第 ' + tg.row + ' 列 作廢');
+      });
 
       var rebuilt = Position.rebuild();
 
       var lines = [];
       lines.push('已作廢第 ' + row + ' 列：' + summary);
-      lines.push('▸ 原因：' + reason + '（原始數字留在表上，沒有刪除）');
-
-      // ⚠️ 轉帳是兩列，而且**沒有欄位把兩腿綁在一起**（見 AssetSchema.TRADE_FORMULAS
-      //    的註解：不設「對方帳戶」欄，是為了讓每個帳戶的餘額只是一次 SUMIF）。
-      //    只作廢一腿不會有任何東西擋下來，錢就憑空多出或少掉，而且**不像賣出那樣
-      //    會被 Position.replay 警告** —— 轉帳根本不碰持倉，沒有人會發現。
-      //    配對只能靠人看，所以這裡一定要講出來。
-      if (action === '轉出' || action === '轉入') {
-        lines.push('⚠️ 轉帳是兩列（轉出＋轉入），這裡只作廢了「' + action + '」這一腿。' +
-          '另一腿還在的話，總資產會憑空' + (action === '轉出' ? '多出' : '少掉') +
-          ' ' + _amt(rec['金額']) + ' —— 請用 listTrades 找出配對的那一列一起作廢。');
+      if (pair) {
+        lines.push('已作廢第 ' + pair.__row + ' 列：' + _tradeLine(pair, tz) +
+          '（轉帳的另一腿，一起作廢）');
       }
+      lines.push('▸ 原因：' + reason + '（原始數字留在表上，沒有刪除）');
 
       if (rebuilt && rebuilt.ok) {
         if (code) {
@@ -687,11 +754,12 @@ var AssetTools = (() => {
               (Math.round(_num(pos['平均成本']) * 100) / 100)
             : '▸ ' + code + ' 已無持倉紀錄');
         }
-        if (account) {
-          var cash = AssetSchema.readObjects(ss.getSheetByName('現金'))
-            .filter(x => _str(x['帳戶']) === account)[0];
-          if (cash) lines.push('▸ ' + account + ' 餘額 ' + _amt(cash['餘額']) + ' ' + _str(cash['幣別']));
-        }
+        var cashRows = AssetSchema.readObjects(ss.getSheetByName('現金'));
+        [account, pair ? _str(pair['帳戶']) : ''].forEach(acc => {
+          if (!acc) return;
+          var cash = cashRows.filter(x => _str(x['帳戶']) === acc)[0];
+          if (cash) lines.push('▸ ' + acc + ' 餘額 ' + _amt(cash['餘額']) + ' ' + _str(cash['幣別']));
+        });
         if (rebuilt.warnings && rebuilt.warnings.length) {
           lines.push('⚠️ ' + rebuilt.warnings.join('；'));
         }
@@ -701,7 +769,7 @@ var AssetTools = (() => {
       }
 
       Logger.info('AssetTools.voidTrade', '作廢交易', {
-        row: row, action: action, code: code, account: account,
+        row: row, pairRow: pair ? pair.__row : null, action: action, code: code, account: account,
         reason: reason, rebuilt: rebuilt && rebuilt.ok
       });
       return lines.join('\n');

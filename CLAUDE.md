@@ -553,11 +553,18 @@ Three things that must stay true:
   dedup set so re-sending the same broker file does not resurrect them, but they no longer count
   toward the *quantity already recorded*. Voiding is deliberate; silent resurrection would not be.
 
-⚠️ **Voiding one leg of a transfer is the one case nothing can catch for you.** 轉出/轉入 are two
-rows with no field binding them (deliberately — see `TRADE_FORMULAS`), and unlike a dangling 賣出,
-a transfer never touches 持倉, so `Position.replay` has nothing to warn about. Total assets simply
-moves. `voidTrade` therefore prints an explicit warning naming the amount whenever the voided row
-is 轉出/轉入; the pairing itself is still the human's job.
+⚠️ **A transfer is voided both legs or not at all.** 轉出/轉入 are two rows with no field binding
+them (deliberately — see `TRADE_FORMULAS`), and unlike a dangling 賣出, a transfer never touches
+持倉, so `Position.replay` has nothing to warn about — void one leg and total assets simply moves.
+So `voidTrade` finds the other leg itself (`_findTransferPair`: same date, opposite action, same
+金額, different account, not void) and voids both. **Exactly one candidate or nothing is written**
+— zero or several and it refuses, listing the candidates. `pairRow` is the escape hatch for what
+auto-matching can't see (a cross-currency transfer has two different amounts); with it, only
+"opposite action, not void, not the same row" is checked. Both legs are validated before either
+is written. `T23` covers unique / none / ambiguous / `pairRow`.
+
+Known gap: a transfer recorded with only one leg (the other never entered) can't be voided at
+all — record the missing leg first, then void the pair.
 
 ### 賣不掉你沒有的股票
 

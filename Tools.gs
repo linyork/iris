@@ -161,7 +161,8 @@ var Tools = (() => {
         type: 'object',
         properties: {
           row:    { type: 'number', description: '「交易」表上的列號，即 listTrades 每筆前面的「第 N 列」' },
-          reason: { type: 'string', description: '作廢原因，會寫進備註留存，例如「股數打錯」「重複記錄」' }
+          reason: { type: 'string', description: '作廢原因，會寫進備註留存，例如「股數打錯」「重複記錄」' },
+          pairRow: { type: 'number', description: '只用於轉出／轉入：轉帳的另一腿列號。兩腿一定一起作廢，程式會自動找同日同金額的另一腿；只有工具回覆說找不到或有好幾筆時才需要給' }
         },
         required: ['row', 'reason']
       }

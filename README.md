@@ -328,7 +328,7 @@ TWSE 的 `STOCK_DAY_AVG` 端點硬解析收盤價。
 | 情況 | 會怎樣 | 有沒有人講 |
 |---|---|---|
 | 作廢 `買進`、`賣出` 還在 | 賣出被判定「當下無持股」而跳過，但它的現金流仍入帳 | ✅ `Position.replay` 警告 → `voidTrade` 回覆＋`指標` 的 `⚠️ 待修正` |
-| 作廢 `轉出`／`轉入` 的其中一腿 | 總資產憑空多出或少掉那筆錢 | ⚠️ 只有 `voidTrade` 自己提醒 |
+| 作廢 `轉出`／`轉入` 的其中一腿 | 總資產憑空多出或少掉那筆錢 | ✅ 不會發生：`voidTrade` 兩腿一起作廢，配不到就整筆擋下 |
 
 ### 賣不掉你沒有的股票
 
@@ -346,8 +346,10 @@ TWSE 的 `STOCK_DAY_AVG` 端點硬解析收盤價。
 > 手改試算表、或「作廢了買進但賣出還在」進來，那幾條路靠上面那張表的事後警告收尾。
 
 轉帳的兩列**沒有欄位把彼此綁在一起**（刻意的，見「現金餘額怎麼改」），而且轉帳不碰持倉，
-所以 `replay` 沒有東西可以警告。`voidTrade` 因此在作廢 `轉出`／`轉入` 時會直接把金額講出來，
-但配對哪一列仍然要人自己找。
+所以 `replay` 沒有東西可以警告。`voidTrade` 因此作廢 `轉出`／`轉入` 時會自己找另一腿
+（同一天、相反動作、同金額、不同帳戶、還沒作廢），**兩腿一起作廢**。剛好一筆才算數：
+找不到或有好幾筆就整筆擋下、一列都不寫，並列出候選，請主人用 `pairRow` 指定。
+跨幣別的轉帳兩邊金額不同，也是走 `pairRow`。只記了一腿的轉帳作廢不掉 —— 先把另一腿補記再一起作廢。
 
 ### 主檔怎麼改
 
@@ -434,7 +436,7 @@ xlsx 由 `ExpenseImport` 自己解（`Utilities.unzip` 讀 XML），不經 Drive
 | `recordTrade(action, symbol, shares, price, fee, tax, amount, account, date, note, ratio)` | **寫進新的「資產管理」表**：買進／賣出／股利／存入／提出／費用／利息／轉出／轉入／分割（`ratio` 是分割倍數），記完自動 `Position.rebuild()` 重算持倉與餘額。賣出會先驗當天持股，不足整筆擋下 —— 見[賣不掉你沒有的股票](#賣不掉你沒有的股票) |
 | `setCashBalance(account, balance, note, date)` | 把某個現金帳戶**校正成指定的餘額**（主人講絕對值時用）。差額由程式重讀「現金」表當場算，寫成一列「調整」交易 —— 見[現金餘額怎麼改](#現金餘額怎麼改) |
 | `addAccount(name, type, currency, institution, balance, date, note)` | 開新帳戶，往「帳戶」主檔加一列後重算。**唯一能新增帳戶的途徑**；同名（含停用）一律擋下 |
-| `voidTrade(row, reason)` | 作廢一筆記錯的交易：列與原始數字留著，只在「狀態」打記號並讓現金流失效 —— 見[記錯了怎麼撤](#記錯了怎麼撤) |
+| `voidTrade(row, reason, pairRow)` | 作廢一筆記錯的交易：列與原始數字留著，只在「狀態」打記號並讓現金流失效；轉帳兩腿一起作廢（`pairRow` 指定另一腿）—— 見[記錯了怎麼撤](#記錯了怎麼撤) |
 | `listTrades(limit, symbol, account, action, includeVoid)` | 列出逐筆交易，**每筆都帶「第 N 列」**（`voidTrade` 要的列號）。與 `getHistory`（每日快照）不同 |
 | `listAccounts` | 列出所有帳戶（含停用）與**原幣**餘額。`getDashboard` 只給換算後的台幣值 |
 | `updateAccount(name, newName, type, currency, institution, status, note)` | 改「帳戶」主檔。改名會**連「交易」的每一列一起改寫**；不提供刪除，只有停用，且停用前餘額必須是 0 |
