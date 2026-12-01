@@ -13,11 +13,10 @@
       "Bash(gh issue view:*)", "Bash(gh issue list:*)", "Bash(gh repo view:*)",
       "Bash(gh run list:*)", "Bash(gh run view:*)",
       "Bash(clasp status:*)", "Bash(clasp logs:*)", "Bash(clasp deployments)", "Bash(clasp versions)",
-      "Bash(clasp open:*)",
       "Bash(node --version)", "Bash(npm --version)",
       "Bash(node test_asset.cjs:*)",
       "Bash(orca orchestration send:*)",
-      "PowerShell(Get-ChildItem:*)", "PowerShell(Get-Content:*)", "PowerShell(Select-String:*)"
+      "PowerShell(Get-ChildItem *)", "PowerShell(Get-Content *)", "PowerShell(Select-String *)"
     ],
     "ask": [
       "Bash(git push:*)", "Bash(clasp push:*)", "Bash(clasp deploy:*)", "Bash(clasp undeploy:*)",
